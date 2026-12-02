@@ -22,7 +22,7 @@ export default defineRailway(() => {
   const uploads = volume("base_ecommerce-uploads", { region: REGION, sizeMB: 5000 });
 
   const web = service("base_ecommerce", {
-    source: github("rmauro1989/base_ecommerce", { branch: "main", checkSuites: false }),
+    source: github("rmauro1989/base_ecommerce", { branch: "feat/plantilla-base", checkSuites: false }),
     build: { buildCommand: "npm run build", buildEnvironment: "V3", builder: "RAILPACK" },
     // Valida variables, aplica migraciones, carga el seed si la base está vacía e inicia Next
     start: "npm run start",
@@ -34,7 +34,7 @@ export default defineRailway(() => {
     volumeMounts: { "/data": uploads },
   });
 
-  return project("handsome-gratitude", {
+  return project("base_ecommerce", {
     variables: { managed: false },
     resources: [db, uploads, web],
   });
