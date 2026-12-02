@@ -2,6 +2,7 @@ import { Badge } from "@/components/ui/badge";
 import { formatCLP } from "@/lib/money";
 import type { Prisma } from "@/generated/prisma/client";
 import { itemDescription } from "@/modules/email/templates";
+import { trackingInfo } from "@/modules/shipping/carriers";
 import { ORDER_STATUS_LABEL, ORDER_STATUS_TONE } from "./labels";
 
 export type OrderWithItems = Prisma.OrderGetPayload<{ include: { items: true } }>;
@@ -11,6 +12,7 @@ type Address = { street: string; number: string; apartment?: string | null; comu
 /** Detalle de pedido reutilizado en /pedido/[token], /cuenta y el admin. */
 export function OrderDetail({ order, paymentLabel, pickupAddress }: { order: OrderWithItems; paymentLabel: string; pickupAddress?: string | null }) {
   const addr = order.shippingAddress as Address | null;
+  const tracking = trackingInfo(order);
   return (
     <div className="rounded-lg border border-border bg-surface">
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border p-4">
@@ -67,6 +69,22 @@ export function OrderDetail({ order, paymentLabel, pickupAddress }: { order: Ord
           <p className="text-muted">{paymentLabel}</p>
         </div>
       </div>
+      {tracking ? (
+        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border p-4 text-sm">
+          <div>
+            <p className="font-semibold">Seguimiento {tracking.carrierName}</p>
+            <p className="font-mono text-base tracking-wide">{tracking.number}</p>
+            {order.shippedAt ? (
+              <p className="text-xs text-muted">Despachado el {order.shippedAt.toLocaleDateString("es-CL", { dateStyle: "long", timeZone: "America/Santiago" })}</p>
+            ) : null}
+          </div>
+          {tracking.url ? (
+            <a href={tracking.url} target="_blank" rel="noopener noreferrer" className="rounded-md bg-primary px-4 py-2 font-semibold text-on-primary">
+              Seguir mi envío
+            </a>
+          ) : null}
+        </div>
+      ) : null}
     </div>
   );
 }

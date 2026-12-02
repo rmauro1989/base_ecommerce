@@ -15,6 +15,8 @@ const ErrorsContext = createContext<Record<string, string>>({});
  */
 export function ActionForm({ action, children, className, confirm }: { action: Action; children: ReactNode; className?: string; confirm?: string }) {
   const [state, formAction] = useActionState(action, null);
+  // React vacía el formulario al terminar la acción. Si falló, se conserva lo
+  // escrito (y los selects controlados no quedan desincronizados del DOM).
   return (
     <ErrorsContext.Provider value={state?.fieldErrors ?? {}}>
       <form
@@ -22,6 +24,9 @@ export function ActionForm({ action, children, className, confirm }: { action: A
         className={className}
         onSubmit={(e) => {
           if (confirm && !window.confirm(confirm)) e.preventDefault();
+        }}
+        onReset={(e) => {
+          if (state && !state.ok) e.preventDefault();
         }}
       >
         {children}

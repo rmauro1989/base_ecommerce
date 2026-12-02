@@ -427,6 +427,12 @@ model Order {
   total            Int
   paymentProvider  PaymentProvider
   customerNotes    String?
+  /// Despacho: courier (ver src/modules/shipping/carriers.ts) y N° de seguimiento
+  carrier          String?
+  /// Nombre libre cuando carrier = "other" (ej. Starken)
+  carrierName      String?
+  trackingNumber   String?
+  shippedAt        DateTime?
   /// Se libera el stock reservado si no se paga antes de esta fecha
   expiresAt        DateTime?
   items            OrderItem[]

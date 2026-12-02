@@ -3,14 +3,16 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { connection } from "next/server";
 import { Badge } from "@/components/ui/badge";
-import { Select, Textarea } from "@/components/ui/field";
+import { Textarea } from "@/components/ui/field";
 import { db } from "@/lib/db";
 import { formatCLP } from "@/lib/money";
 import { requireAdmin } from "@/modules/auth/admin";
 import { ORDER_STATUS_LABEL, ORDER_STATUS_TONE } from "@/modules/orders/labels";
 import { OrderDetail } from "@/modules/orders/order-detail";
 import { ORDER_TRANSITIONS } from "@/modules/orders/transitions";
-import { addNoteAction, changeStatusAction } from "@/modules/admin/orders/actions";
+import { addNoteAction, changeStatusAction, updateTrackingAction } from "@/modules/admin/orders/actions";
+import { ShipmentFields, StatusFields } from "@/modules/admin/orders/shipment-fields";
+import { trackingInfo } from "@/modules/shipping/carriers";
 import { ActionForm, FormField } from "@/modules/admin/ui/action-form";
 import { SubmitButton } from "@/modules/admin/ui/kit";
 import { PageHeader, Panel } from "@/modules/admin/ui/layout-parts";
@@ -36,6 +38,8 @@ export default async function AdminOrderPage({ params }: { params: Promise<{ id:
   ]);
   const adminName = (aid: string | null) => admins.find((a) => a.id === aid)?.name ?? "Sistema";
   const next = ORDER_TRANSITIONS[order.status];
+  const tracking = trackingInfo(order);
+  const canTrack = order.fulfillment === "SHIPPING" && (order.status === "SHIPPED" || order.status === "DELIVERED");
 
   return (
     <>
@@ -106,16 +110,8 @@ export default async function AdminOrderPage({ params }: { params: Promise<{ id:
             {next.length ? (
               <ActionForm action={changeStatusAction} className="flex flex-col gap-3">
                 <input type="hidden" name="orderId" value={order.id} />
-                <FormField name="to" label="Nuevo estado">
-                  <Select id="to" name="to" defaultValue={next[0]}>
-                    {next.map((s) => (
-                      <option key={s} value={s}>
-                        {ORDER_STATUS_LABEL[s]}
-                      </option>
-                    ))}
-                  </Select>
-                </FormField>
-                <FormField name="comment" label="Comentario (opcional)" hint="Ej: N° de seguimiento del courier.">
+                <StatusFields key={order.status} options={next.map((s) => ({ value: s, label: ORDER_STATUS_LABEL[s] }))} withShipment={order.fulfillment === "SHIPPING"} />
+                <FormField name="comment" label="Comentario (opcional)">
                   <Textarea id="comment" name="comment" rows={2} />
                 </FormField>
                 <label className="flex items-center gap-2 text-sm">
@@ -131,6 +127,35 @@ export default async function AdminOrderPage({ params }: { params: Promise<{ id:
               <p className="text-sm text-muted">Este pedido está cerrado.</p>
             )}
           </Panel>
+
+          {canTrack ? (
+            <Panel title="Seguimiento">
+              {tracking ? (
+                <p className="mb-3 text-sm">
+                  {tracking.carrierName} · <span className="font-mono font-semibold">{tracking.number}</span>
+                  {tracking.url ? (
+                    <>
+                      {" "}
+                      ·{" "}
+                      <a href={tracking.url} target="_blank" rel="noopener noreferrer" className="text-primary underline">
+                        Ver en el courier
+                      </a>
+                    </>
+                  ) : null}
+                </p>
+              ) : (
+                <p className="mb-3 text-sm text-muted">Sin N° de seguimiento todavía.</p>
+              )}
+              <ActionForm action={updateTrackingAction} className="flex flex-col gap-3">
+                <input type="hidden" name="orderId" value={order.id} />
+                <ShipmentFields key={`${order.carrier}:${order.trackingNumber}`} defaults={order} />
+                <label className="flex items-center gap-2 text-sm">
+                  <input type="checkbox" name="notify" defaultChecked={!tracking} /> Enviar el seguimiento al cliente por correo
+                </label>
+                <SubmitButton variant="outline">{tracking ? "Corregir seguimiento" : "Guardar seguimiento"}</SubmitButton>
+              </ActionForm>
+            </Panel>
+          ) : null}
 
           <Panel title="Historial">
             <ol className="flex flex-col gap-2 text-sm">

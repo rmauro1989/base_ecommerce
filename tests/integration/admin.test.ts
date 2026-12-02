@@ -6,7 +6,7 @@ import { productFormSchema, type ProductFormInput } from "@/modules/admin/produc
 import { bulkUpdateProducts, getCategoryAttributeFields, ProductValidationError, saveProduct } from "@/modules/admin/products/service";
 import { adjustPrice } from "@/modules/admin/products/readiness";
 import { placeOrder } from "@/modules/checkout/service";
-import { changeOrderStatus, OrderTransitionError } from "@/modules/orders/service";
+import { changeOrderStatus, OrderTransitionError, updateOrderTracking } from "@/modules/orders/service";
 import type { CheckoutInput } from "@/modules/checkout/schemas";
 import { truncateAll } from "../helpers/db";
 
@@ -154,11 +154,12 @@ describe("admin: estados de pedido", () => {
     await seedDatabase(db, silent);
   });
 
-  async function order() {
+  async function order(fulfillment: "PICKUP" | "SHIPPING" = "PICKUP") {
     const v = await db.productVariant.findUniqueOrThrow({ where: { sku: "DIS1P16C" } });
     const token = randomBytes(24).toString("hex");
     await db.cart.create({ data: { token, items: { create: [{ variantId: v.id, quantity: 4 }] } } });
-    const input = { email: "a@b.cl", name: "Ana Pérez", phone: "+56911112222", fulfillment: "PICKUP", paymentProvider: "MANUAL_TRANSFER" } as CheckoutInput;
+    const address = { region: "Metropolitana de Santiago", comuna: "Ñuñoa", street: "Irarrázaval", number: "1234" };
+    const input = { email: "a@b.cl", name: "Ana Pérez", phone: "+56911112222", fulfillment, paymentProvider: "MANUAL_TRANSFER", ...(fulfillment === "SHIPPING" ? address : {}) } as CheckoutInput;
     return placeOrder(input, { cartToken: token });
   }
   const stock = async () => Number((await db.productVariant.findUniqueOrThrow({ where: { sku: "DIS1P16C" } })).stock);
@@ -187,6 +188,27 @@ describe("admin: estados de pedido", () => {
     await changeOrderStatus({ orderId: o.id, to: "REFUNDED" });
     expect(await stock()).toBe(before - 4);
     expect((await db.payment.findFirstOrThrow({ where: { orderId: o.id } })).status).toBe("REFUNDED");
+  });
+
+  it("despachar guarda courier, N° de seguimiento y fecha; se puede corregir después", async () => {
+    const o = await order("SHIPPING");
+    await changeOrderStatus({ orderId: o.id, to: "PAID" });
+    await expect(updateOrderTracking({ orderId: o.id, shipment: { carrier: "bluexpress", trackingNumber: "12345678" } })).rejects.toThrow(/despachado/);
+    await changeOrderStatus({ orderId: o.id, to: "SHIPPED", shipment: { carrier: "bluexpress", carrierName: "ignorado", trackingNumber: "12345678" } });
+    let saved = await db.order.findUniqueOrThrow({ where: { id: o.id } });
+    expect(saved).toMatchObject({ status: "SHIPPED", carrier: "bluexpress", carrierName: null, trackingNumber: "12345678" });
+    expect(saved.shippedAt).toBeInstanceOf(Date);
+
+    await updateOrderTracking({ orderId: o.id, shipment: { carrier: "other", carrierName: "Starken", trackingNumber: "ST-998" } });
+    saved = await db.order.findUniqueOrThrow({ where: { id: o.id } });
+    expect(saved).toMatchObject({ carrier: "other", carrierName: "Starken", trackingNumber: "ST-998" });
+  });
+
+  it("un pedido con retiro no guarda seguimiento", async () => {
+    const o = await order("PICKUP");
+    await changeOrderStatus({ orderId: o.id, to: "PAID" });
+    await changeOrderStatus({ orderId: o.id, to: "SHIPPED", shipment: { carrier: "bluexpress", trackingNumber: "12345678" } });
+    expect((await db.order.findUniqueOrThrow({ where: { id: o.id } })).trackingNumber).toBeNull();
   });
 
   it("rechaza transiciones inválidas", async () => {

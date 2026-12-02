@@ -85,7 +85,17 @@ export function orderConfirmationEmail(opts: {
 }
 
 /** Aviso al cliente de cambio de estado. */
-export function orderStatusEmail(opts: { storeName: string; theme: ThemeTokens; orderNumber: number; name: string; statusLabel: string; note?: string | null; orderUrl: string }) {
+export function orderStatusEmail(opts: {
+  storeName: string;
+  theme: ThemeTokens;
+  orderNumber: number;
+  name: string;
+  statusLabel: string;
+  note?: string | null;
+  orderUrl: string;
+  tracking?: { carrierName: string; number: string; url: string | null } | null;
+}) {
+  const tr = opts.tracking;
   const t = opts.theme;
   const subject = `Pedido #${opts.orderNumber}: ${opts.statusLabel} · ${opts.storeName}`;
   const html = `<!doctype html><html><body style="margin:0;background:${t.colorBg};font-family:Arial,Helvetica,sans-serif;color:${t.colorText}">
@@ -95,9 +105,19 @@ export function orderStatusEmail(opts: { storeName: string; theme: ThemeTokens; 
     <p style="margin:0 0 8px">Hola ${esc(opts.name.split(" ")[0])},</p>
     <p style="margin:0 0 12px">Tu pedido <strong>#${opts.orderNumber}</strong> cambió a: <strong>${esc(opts.statusLabel)}</strong>.</p>
     ${opts.note ? `<p style="margin:0 0 12px;color:${t.colorMuted}">${esc(opts.note)}</p>` : ""}
+    ${
+      tr
+        ? `<div style="margin:0 0 12px;padding:12px;border:1px solid ${t.colorAccent};border-radius:${t.radius}px;background:${t.colorBg}">
+      <p style="margin:0 0 4px;font-size:13px;color:${t.colorMuted}">Seguimiento ${esc(tr.carrierName)}</p>
+      <p style="margin:0;font-size:18px;font-weight:bold;letter-spacing:1px">${esc(tr.number)}</p>
+      ${tr.url ? `<p style="margin:8px 0 0"><a href="${esc(tr.url)}" style="color:${t.colorPrimary};font-weight:bold">Seguir mi envío →</a></p>` : ""}
+    </div>`
+        : ""
+    }
     <p style="margin:16px 0 0"><a href="${esc(opts.orderUrl)}" style="display:inline-block;background:${t.colorPrimary};color:${pickOnColor(t.colorPrimary)};padding:10px 16px;border-radius:${t.radius}px;text-decoration:none;font-weight:bold">Ver mi pedido</a></p>
   </div>
 </div></body></html>`;
-  const text = `Hola ${opts.name},\nTu pedido #${opts.orderNumber} cambió a: ${opts.statusLabel}.\n${opts.note ?? ""}\nVer pedido: ${opts.orderUrl}`;
+  const trackText = tr ? `Seguimiento ${tr.carrierName}: ${tr.number}${tr.url ? `\nSeguir envío: ${tr.url}` : ""}\n` : "";
+  const text = `Hola ${opts.name},\nTu pedido #${opts.orderNumber} cambió a: ${opts.statusLabel}.\n${opts.note ?? ""}\n${trackText}Ver pedido: ${opts.orderUrl}`;
   return { subject, html, text };
 }
