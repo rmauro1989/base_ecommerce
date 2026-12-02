@@ -21,6 +21,8 @@ export const envSchema = z
     S3_BUCKET: optional,
     S3_ACCESS_KEY_ID: optional,
     S3_SECRET_ACCESS_KEY: optional,
+    MERCADOPAGO_ACCESS_TOKEN: optional.pipe(z.string().regex(/^(TEST|APP_USR)-[\w-]+$/, "Debe ser un Access Token de Mercado Pago (TEST-… o APP_USR-…)").optional()),
+    MERCADOPAGO_MODE: optional.pipe(z.enum(["test", "production"], { message: "Usa test o production" }).optional()),
     SMTP_HOST: optional,
     SMTP_PORT: optional.pipe(z.string().regex(/^\d+$/, "Debe ser un número de puerto").optional()),
   })

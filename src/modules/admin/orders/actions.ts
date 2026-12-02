@@ -3,14 +3,12 @@
 import { refresh, updateTag } from "next/cache";
 import { z } from "zod";
 import { db } from "@/lib/db";
-import { getBaseUrl } from "@/lib/url";
 import { CATALOG_TAG } from "@/modules/catalog/queries";
-import { sendMail } from "@/modules/email/mailer";
-import { orderStatusEmail } from "@/modules/email/templates";
 import { ORDER_STATUS_LABEL } from "@/modules/orders/labels";
 import { changeOrderStatus, OrderTransitionError, updateOrderTracking, type ShipmentInput } from "@/modules/orders/service";
 import { parseTracking, trackingInfo } from "@/modules/shipping/carriers";
-import { getActiveTheme, getStoreSettings } from "@/modules/theme/server";
+import { notifyOrderStatus } from "@/modules/orders/notify";
+import { cancelPendingMercadoPago, refundMercadoPagoPayments } from "@/modules/payments/mercadopago/sync";
 import { adminGuard, failure, invalid, type ActionResult } from "../guard";
 
 const statusSchema = z.object({
@@ -30,21 +28,6 @@ function readShipment(formData: FormData): { ok: true; shipment: ShipmentInput |
   return { ok: true, shipment: { carrier: parsed.carrier, carrierName, trackingNumber: parsed.number } };
 }
 
-async function notifyStatus(order: { email: string; name: string; number: number; publicToken: string; carrier: string | null; carrierName: string | null; trackingNumber: string | null }, statusLabel: string, note?: string | null) {
-  const [store, theme, base] = await Promise.all([getStoreSettings(), getActiveTheme(), getBaseUrl()]);
-  const mail = orderStatusEmail({
-    storeName: store.storeName,
-    theme,
-    orderNumber: order.number,
-    name: order.name,
-    statusLabel,
-    note,
-    orderUrl: `${base}/pedido/${order.publicToken}`,
-    tracking: trackingInfo(order),
-  });
-  await sendMail({ to: order.email, ...mail });
-}
-
 export async function changeStatusAction(_prev: ActionResult, formData: FormData): Promise<ActionResult> {
   try {
     const admin = await adminGuard();
@@ -61,9 +44,19 @@ export async function changeStatusAction(_prev: ActionResult, formData: FormData
     const t = s ? trackingInfo({ carrier: s.carrier, carrierName: s.carrier === "other" ? s.carrierName : null, trackingNumber: s.trackingNumber }) : null;
     const trackComment = t ? `${t.carrierName} · N° ${t.number}` : null;
     const comment = [trackComment, parsed.data.comment].filter(Boolean).join(" — ") || undefined;
+    if (parsed.data.to === "REFUNDED") {
+      // Primero se devuelve el dinero; si Mercado Pago lo rechaza, el pedido no cambia
+      try {
+        await refundMercadoPagoPayments(parsed.data.orderId);
+      } catch (e) {
+        console.error("[mercadopago] reembolso", e);
+        return { ok: false, message: `Mercado Pago no aceptó el reembolso (${e instanceof Error ? e.message : "error"}). El pedido no se modificó.` };
+      }
+    }
     const order = await changeOrderStatus({ orderId: parsed.data.orderId, to: parsed.data.to, adminUserId: admin.id, comment, shipment: s });
+    if (parsed.data.to === "CANCELLED") await cancelPendingMercadoPago(order.id);
     updateTag(CATALOG_TAG); // el stock pudo cambiar
-    if (parsed.data.notify) await notifyStatus(order, ORDER_STATUS_LABEL[parsed.data.to], parsed.data.comment);
+    if (parsed.data.notify) await notifyOrderStatus(order, parsed.data.to, parsed.data.comment);
     refresh();
     return { ok: true, message: `Estado cambiado a "${ORDER_STATUS_LABEL[parsed.data.to]}".` };
   } catch (e) {
@@ -81,7 +74,7 @@ export async function updateTrackingAction(_prev: ActionResult, formData: FormDa
     if (!ship.ok) return { ok: false, message: ship.message, fieldErrors: { trackingNumber: ship.message } };
     if (!ship.shipment) return { ok: false, message: "Ingresa el N° de seguimiento.", fieldErrors: { trackingNumber: "Ingresa el N° de seguimiento." } };
     const order = await updateOrderTracking({ orderId: orderId.data, shipment: ship.shipment, adminUserId: admin.id });
-    if (formData.get("notify") === "on") await notifyStatus(order, ORDER_STATUS_LABEL[order.status], "Actualizamos el seguimiento de tu envío.");
+    if (formData.get("notify") === "on") await notifyOrderStatus(order, order.status, "Actualizamos el seguimiento de tu envío.");
     refresh();
     return { ok: true, message: "Seguimiento guardado." };
   } catch (e) {

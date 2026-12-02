@@ -9,6 +9,8 @@ export type OrderForPayment = {
   total: number;
   email: string;
   name: string;
+  /** Vencimiento de la reserva de stock */
+  expiresAt?: Date | null;
 };
 
 /** Qué debe hacer la tienda después de crear el pedido. */

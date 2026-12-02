@@ -6,7 +6,7 @@ import { getBaseUrl } from "@/lib/url";
 import { getCustomerSession } from "@/modules/auth/customer";
 import { getCart, readCartToken } from "@/modules/cart/service";
 import { CATALOG_TAG } from "@/modules/catalog/queries";
-import { getProvider } from "@/modules/payments/registry";
+import { startPayment } from "@/modules/payments/start";
 import { db } from "@/lib/db";
 import { sendOrderConfirmation } from "./notifications";
 import { checkoutSchema } from "./schemas";
@@ -44,13 +44,14 @@ export async function submitCheckout(_prev: CheckoutState, formData: FormData): 
   // El correo no debe bloquear ni romper la compra
   sendOrderConfirmation(order.id, baseUrl).catch((e) => console.error("[email]", e));
 
-  const provider = getProvider(order.provider)!;
-  const start = await provider.start(
-    { id: order.id, number: order.number, publicToken: order.publicToken, total: order.total, email: parsed.data.email, name: parsed.data.name },
-    { baseUrl, paymentId: order.paymentId },
-  );
-  if (start.type !== "instructions" && start.externalId) {
-    await db.payment.update({ where: { id: order.paymentId }, data: { externalId: start.externalId } });
+  let start;
+  try {
+    start = await startPayment(order.paymentId, baseUrl);
+  } catch (e) {
+    // El pedido ya existe y el stock está reservado: el cliente puede reintentar desde su pedido
+    console.error("[checkout] no se pudo iniciar el pago", e);
+    await db.payment.update({ where: { id: order.paymentId }, data: { status: "FAILED" } });
+    redirect(`/pedido/${order.publicToken}?nuevo=1&pago=error`);
   }
   if (start.type === "form_post") return { formPost: { url: start.url, fields: start.fields } };
   if (start.type === "redirect") redirect(start.url);

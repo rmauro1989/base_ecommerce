@@ -20,6 +20,12 @@ import { PageHeader, Panel } from "@/modules/admin/ui/layout-parts";
 export const metadata: Metadata = { title: "Pedido" };
 
 const PAYMENT_STATUS = { PENDING: "Pendiente", AUTHORIZED: "Pagado", FAILED: "Rechazado", CANCELLED: "Cancelado", REFUNDED: "Reembolsado" } as const;
+/** Medio y cuotas del pago en Mercado Pago (guardado en Payment.raw) */
+function mpDetail(raw: unknown): string | null {
+  const tx = (raw as { payments?: { method?: string | null; type?: string | null; installments?: number | null; status_detail?: string | null }[] } | null)?.payments?.[0];
+  if (!tx) return null;
+  return [tx.method, tx.type, tx.installments && tx.installments > 1 ? `${tx.installments} cuotas` : null, tx.status_detail].filter(Boolean).join(" · ") || null;
+}
 const fmt = (d: Date) => d.toLocaleString("es-CL", { dateStyle: "short", timeStyle: "short", timeZone: "America/Santiago" });
 
 export default async function AdminOrderPage({ params }: { params: Promise<{ id: string }> }) {
@@ -96,6 +102,7 @@ export default async function AdminOrderPage({ params }: { params: Promise<{ id:
                 <li key={p.id} className="flex flex-wrap justify-between gap-2 py-2">
                   <span>
                     {p.provider} · {PAYMENT_STATUS[p.status]}
+                    {mpDetail(p.raw) ? <span className="block text-xs text-muted">{mpDetail(p.raw)}</span> : null}
                     {p.externalId ? <span className="block font-mono text-xs text-muted">{p.externalId}</span> : null}
                   </span>
                   <span>{formatCLP(p.amount)}</span>
@@ -121,6 +128,9 @@ export default async function AdminOrderPage({ params }: { params: Promise<{ id:
                   <p className="text-xs text-muted">Marca como “Pagado” cuando confirmes la transferencia de {formatCLP(order.total)}.</p>
                 ) : null}
                 <p className="text-xs text-muted">Cancelar o reembolsar antes del despacho repone el stock automáticamente.</p>
+                {order.payments.some((p) => p.provider === "MERCADOPAGO" && p.status === "AUTHORIZED") ? (
+                  <p className="text-xs text-muted">“Reembolsado” devuelve el total al cliente en Mercado Pago.</p>
+                ) : null}
                 <SubmitButton>Cambiar estado</SubmitButton>
               </ActionForm>
             ) : (

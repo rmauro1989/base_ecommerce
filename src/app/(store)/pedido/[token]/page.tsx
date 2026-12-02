@@ -7,6 +7,9 @@ import { db } from "@/lib/db";
 import { formatCLP } from "@/lib/money";
 import { BANK_LABELS } from "@/modules/orders/labels";
 import { OrderDetail } from "@/modules/orders/order-detail";
+import { retryPaymentAction } from "@/modules/payments/actions";
+import { refreshPendingMercadoPago } from "@/modules/payments/mercadopago/sync";
+import { getProvider } from "@/modules/payments/registry";
 
 export const metadata: Metadata = { title: "Tu pedido", robots: { index: false, follow: false } };
 
@@ -16,8 +19,14 @@ export default async function OrderPage({ params, searchParams }: Props) {
   await connection();
   const { token } = await params;
   if (!/^[A-Za-z0-9_-]{10,40}$/.test(token)) notFound();
-  const order = await db.order.findUnique({ where: { publicToken: token }, include: { items: true, notes: { where: { internal: false }, orderBy: { createdAt: "desc" } } } });
+  const find = () => db.order.findUnique({ where: { publicToken: token }, include: { items: true, notes: { where: { internal: false }, orderBy: { createdAt: "desc" } } } });
+  let order = await find();
   if (!order) notFound();
+  if (order.status === "PENDING_PAYMENT" && order.paymentProvider === "MERCADOPAGO") {
+    // Respaldo por si el aviso (webhook) de Mercado Pago no ha llegado
+    await refreshPendingMercadoPago(order.id).catch((e) => console.error("[mercadopago]", e));
+    order = (await find())!;
+  }
   const sp = await searchParams;
   const [method, settings] = await Promise.all([
     db.paymentMethodSetting.findUnique({ where: { provider: order.paymentProvider } }),
@@ -25,7 +34,11 @@ export default async function OrderPage({ params, searchParams }: Props) {
   ]);
   const bank = (settings?.bankTransferInfo ?? null) as Record<string, string> | null;
   const awaitingTransfer = order.status === "PENDING_PAYMENT" && order.paymentProvider === "MANUAL_TRANSFER";
-  const paymentFailed = sp.pago === "rechazado" || sp.pago === "cancelado";
+  const paymentFailed = sp.pago === "rechazado" || sp.pago === "cancelado" || sp.pago === "error";
+  const pending = order.status === "PENDING_PAYMENT";
+  const onlinePayable =
+    pending && order.paymentProvider !== "MANUAL_TRANSFER" && Boolean(getProvider(order.paymentProvider)?.isConfigured()) && (!order.expiresAt || order.expiresAt > new Date());
+  const deadline = order.expiresAt?.toLocaleString("es-CL", { dateStyle: "short", timeStyle: "short", timeZone: "America/Santiago" });
 
   return (
     <Container className="max-w-3xl py-10">
@@ -38,10 +51,44 @@ export default async function OrderPage({ params, searchParams }: Props) {
         <h1 className="mb-6 text-3xl font-bold">Pedido #{order.number}</h1>
       )}
 
-      {paymentFailed ? (
+      {paymentFailed && pending ? (
         <div role="alert" className="mb-6 rounded-lg border border-danger bg-surface p-4">
-          <p className="font-semibold text-danger">El pago no se completó.</p>
-          <p className="mt-1 text-sm text-muted">Tu pedido quedó pendiente. Puedes intentarlo nuevamente o escribirnos para ayudarte.</p>
+          <p className="font-semibold text-danger">{sp.pago === "error" ? "No pudimos conectar con el medio de pago." : "El pago no se completó."}</p>
+          <p className="mt-1 text-sm text-muted">Tu pedido quedó pendiente y tus productos siguen reservados. Puedes intentarlo nuevamente o escribirnos para ayudarte.</p>
+        </div>
+      ) : null}
+
+      {sp.pago === "limite" && pending ? (
+        <div role="alert" className="mb-6 rounded-lg border border-danger bg-surface p-4">
+          <p className="font-semibold text-danger">Alcanzaste el máximo de intentos de pago para este pedido.</p>
+          <p className="mt-1 text-sm text-muted">Escríbenos y te ayudamos a completarlo.</p>
+        </div>
+      ) : null}
+
+      {sp.pago === "pendiente" && pending ? (
+        <div role="status" className="mb-6 rounded-lg border border-accent bg-accent-soft p-4">
+          <p className="font-semibold">Estamos esperando la confirmación de tu pago.</p>
+          <p className="mt-1 text-sm text-muted">Puede tardar unos minutos. Te avisaremos por correo cuando se confirme; también puedes recargar esta página.</p>
+        </div>
+      ) : null}
+
+      {order.status === "PAID" && sp.pago === "aprobado" ? (
+        <div role="status" className="mb-6 rounded-lg border border-success bg-surface p-4">
+          <p className="font-semibold text-success">¡Pago confirmado!</p>
+          <p className="mt-1 text-sm text-muted">Ya estamos preparando tu pedido.</p>
+        </div>
+      ) : null}
+
+      {onlinePayable && sp.pago !== "pendiente" && sp.pago !== "limite" ? (
+        <div className="mb-6 rounded-lg border-2 border-accent bg-accent-soft p-5">
+          <p className="font-display text-lg font-bold">Paga {formatCLP(order.total)} para confirmar tu pedido</p>
+          {deadline ? <p className="mt-1 text-sm">Reservamos tus productos hasta el {deadline}</p> : null}
+          <form action={retryPaymentAction} className="mt-3">
+            <input type="hidden" name="token" value={order.publicToken} />
+            <button type="submit" className="rounded-md bg-primary px-5 py-2.5 font-semibold text-on-primary hover:opacity-90">
+              Pagar con {method?.displayName ?? "Mercado Pago"}
+            </button>
+          </form>
         </div>
       ) : null}
 

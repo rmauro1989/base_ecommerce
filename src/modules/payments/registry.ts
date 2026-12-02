@@ -1,10 +1,12 @@
 import "server-only";
 import { db } from "@/lib/db";
 import { manualTransferProvider } from "./manual";
+import { mercadoPagoProvider } from "./mercadopago/provider";
 import type { PaymentProvider, PaymentProviderId } from "./provider";
 
 const providers: Partial<Record<PaymentProviderId, PaymentProvider>> = {
   MANUAL_TRANSFER: manualTransferProvider,
+  MERCADOPAGO: mercadoPagoProvider,
 };
 
 export function getProvider(id: PaymentProviderId): PaymentProvider | null {

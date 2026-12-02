@@ -9,6 +9,7 @@ export class OrderTransitionError extends Error {}
 /**
  * Cambia el estado de un pedido de forma atómica: valida la transición, repone
  * stock si corresponde, actualiza pagos y registra el historial.
+ * `changed` es false si el pedido ya estaba en ese estado (llamadas repetidas).
  */
 export type ShipmentInput = { carrier: string; carrierName?: string | null; trackingNumber: string };
 
@@ -23,7 +24,7 @@ export async function changeOrderStatus(input: {
   return db.$transaction(async (tx) => {
     const order = await tx.order.findUnique({ where: { id: input.orderId } });
     if (!order) throw new OrderTransitionError("El pedido no existe.");
-    if (order.status === input.to) return order;
+    if (order.status === input.to) return { ...order, changed: false };
     if (!canTransition(order.status, input.to)) throw new OrderTransitionError(`No se puede pasar de "${order.status}" a "${input.to}".`);
     const shipment = input.to === "SHIPPED" && order.fulfillment === "SHIPPING" ? (input.shipment ?? null) : null;
 
@@ -52,7 +53,7 @@ export async function changeOrderStatus(input: {
     await tx.orderStatusEvent.create({
       data: { orderId: order.id, from: order.status, to: input.to, adminUserId: input.adminUserId ?? null, comment: input.comment ?? null },
     });
-    return { ...order, status: input.to, ...(shipment ? shipmentData(shipment) : {}) };
+    return { ...order, status: input.to, ...(shipment ? shipmentData(shipment) : {}), changed: true };
   });
 }
 
